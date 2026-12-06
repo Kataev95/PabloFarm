@@ -2,7 +2,7 @@ const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
 let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
-const tabs=['dashboard','manager','actions','events','settings','maintenance','channels'];
+const tabs=['dashboard','manager','actions','events','settings','maintenance','channels','scheduler'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
   const headers={Authorization:'tma '+tg.initData};
@@ -15,7 +15,7 @@ async function api(path,method='GET',body){
 }
 function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
 function showError(message){$('actionerror').textContent=message;$('actionerror').hidden=!message;}
-function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(['maintenance','channels'].includes(tab)?'actions':tab));}
+function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(['maintenance','channels','scheduler'].includes(tab)?'actions':tab));}
 async function refresh(){
   const data=await api('dashboard');
   $('greeting').textContent='Привет, '+(data.owner.name||'владелец')+'. Доступ подтверждён.';
@@ -160,5 +160,70 @@ $('openchannels').onclick=()=>run(async()=>{showTab('channels');await loadChanne
 $('channelback').onclick=()=>run(async()=>{showTab('actions');await diagnostics();});
 $('channelrefresh').onclick=()=>run(loadChannels);
 $('channelform').onsubmit=e=>{e.preventDefault();run(async()=>{renderChannels(await api('channels','POST',{reference:$('channelreference').value}));$('channelreference').value='';});};
+let taskEditing=null;
+function taskKindChanged(){
+  const post=$('taskkind').value==='publication';
+  $('taskchannelwrap').hidden=!post;
+  $('taskchannel').required=post;
+  $('taskrepeat').disabled=post;
+  if(post)$('taskrepeat').value='once';
+}
+function localDate(seconds){
+  const d=new Date(seconds*1000), pad=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+}
+function resetTask(){
+  taskEditing=null;$('scheduleform').reset();$('tasksave').textContent='Создать задачу';
+  $('taskreset').hidden=true;$('taskdate').value=localDate(Math.ceil(Date.now()/60000)*60+120);taskKindChanged();
+}
+function editTask(t){
+  taskEditing=t.id;$('taskkind').value=t.kind;taskKindChanged();
+  $('taskchannel').value=t.chat_id;$('taskdate').value=localDate(t.due_at);
+  $('taskrepeat').value=t.repeat;$('tasktext').value=t.text;
+  $('tasksave').textContent='Сохранить изменения';$('taskreset').hidden=false;
+  $('scheduleform').scrollIntoView({block:'start'});
+}
+function renderScheduler(data){
+  const select=$('taskchannel'),prev=select.value;
+  select.replaceChildren(new Option('Выбери канал',''));
+  for(const c of data.channels)select.add(new Option(c.title,c.chat_id));
+  if([...select.options].some(o=>o.value===prev))select.value=prev;
+  const labels={pending:'Ожидает',running:'Выполняется',done:'Выполнено',error:'Ошибка',unknown:'Доставка не подтверждена',cancelled:'Отменено'};
+  const list=$('tasklist');list.replaceChildren();
+  if(!data.tasks.length)list.append(el('p','Задач пока нет.'));
+  for(const t of data.tasks){
+    const row=el('article','','profile');
+    const channel=data.channels.find(c=>c.chat_id===t.chat_id);
+    row.append(el('strong',t.kind==='reminder'?'Напоминание':'Публикация · '+(channel?.title||t.chat_id)),
+      el('small',new Date(t.due_at*1000).toLocaleString('ru-RU')+' · '+(labels[t.status]||t.status)),
+      el('p',t.text,'profile-note'),el('small',({once:'Однократно',daily:'Каждые 24 часа',weekly:'Каждые 7 суток'})[t.repeat]));
+    if(t.status==='pending'){
+      const actions=el('div','','actions'),edit=el('button','Изменить','secondary'),cancel=el('button','Отменить','secondary danger');
+      edit.onclick=()=>{if(!busy)editTask(t);};
+      cancel.onclick=()=>{if(!busy&&confirm('Отменить задачу?'))run(async()=>{renderScheduler(await api('scheduler/'+t.id,'DELETE'));resetTask();});};
+      actions.append(edit,cancel);row.append(actions);
+    }
+    list.append(row);
+  }
+  const runs=$('taskruns');runs.replaceChildren();
+  if(!data.runs.length)runs.append(el('p','История пока пуста.'));
+  for(const r of data.runs){
+    const row=el('article','','profile');
+    row.append(el('strong','Задача №'+r.task_id+' · '+(labels[r.status]||r.status)),el('small',new Date(r.at*1000).toLocaleString('ru-RU')),el('p',r.detail));runs.append(row);
+  }
+}
+async function loadScheduler(){renderScheduler(await api('scheduler'));}
+$('openscheduler').onclick=()=>run(async()=>{showTab('scheduler');resetTask();await loadScheduler();});
+$('scheduleback').onclick=()=>run(async()=>{showTab('actions');await diagnostics();});
+$('schedulerefresh').onclick=()=>run(loadScheduler);
+$('taskkind').onchange=taskKindChanged;
+$('taskreset').onclick=resetTask;
+$('scheduleform').onsubmit=e=>{e.preventDefault();run(async()=>{
+  const due=Math.floor(new Date($('taskdate').value).getTime()/1000);
+  if(!Number.isFinite(due)||due<=Date.now()/1000)throw new Error('Выбери дату в будущем.');
+  const body={kind:$('taskkind').value,chat_id:$('taskkind').value==='publication'?$('taskchannel').value:'',due_at:due,repeat:$('taskrepeat').value,text:$('tasktext').value};
+  if(body.kind==='publication'&&!confirm('Запланировать публикацию в выбранном канале?'))return;
+  renderScheduler(await api(taskEditing===null?'scheduler':'scheduler/'+taskEditing,taskEditing===null?'POST':'PUT',body));resetTask();
+});};
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

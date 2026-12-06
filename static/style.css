@@ -9,3 +9,5 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:clamp(9px
 #maintenanceform .check{padding:10px 0;border-bottom:1px solid #302940;line-height:1.4}#autostatus{font-size:12px}#autoruns .profile p{margin:8px 0;font-size:12px}
 
 #channellist{margin-top:16px}#channelposts .profile small{line-height:1.5}#channels .actions button{font-size:11px}
+
+#scheduler input[type=datetime-local]{color-scheme:dark;min-width:0}#tasklist .profile-note{max-height:160px;overflow:auto}#taskruns .profile p{font-size:12px;margin:6px 0}

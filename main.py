@@ -19,6 +19,7 @@ from auth import verify_init_data
 from profiles import Store, profile_router
 from maintenance import Maintenance, maintenance_router
 from channels import ChannelMonitor, channels_router
+from scheduler import Scheduler, scheduler_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -87,7 +88,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 6: мониторинг каналов.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 7: планировщик задач.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -126,7 +127,8 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
         app.state.monitor = ChannelMonitor(app.state.store, app.state.bot, app.state.settings.owner_id)
         app.state.bot.monitor = app.state.monitor
         app.state.maintenance = Maintenance(app.state.store, app.state.bot, app.state.settings.owner_id)
-        tasks = [asyncio.create_task(app.state.bot.poll()), asyncio.create_task(app.state.maintenance.loop())] if polling else []
+        app.state.scheduler = Scheduler(app.state.store, app.state.bot, app.state.monitor, app.state.settings.owner_id)
+        tasks = [asyncio.create_task(app.state.bot.poll()), asyncio.create_task(app.state.maintenance.loop()), asyncio.create_task(app.state.scheduler.loop())] if polling else []
         try:
             yield
         finally:
@@ -174,11 +176,16 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
 
     app.include_router(channels_router(owner, get_monitor))
 
+    def get_scheduler():
+        return app.state.scheduler
+
+    app.include_router(scheduler_router(owner, get_scheduler))
+
     @app.get('/api/dashboard')
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 6, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 7, 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
     async def diagnostics(response: Response, user=Depends(owner)):
