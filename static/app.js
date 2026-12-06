@@ -15,7 +15,21 @@ async function api(path,method='GET',body){
 }
 function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
 function showError(message){$('actionerror').textContent=message;$('actionerror').hidden=!message;}
-function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(['maintenance','channels','scheduler'].includes(tab)?'actions':tab));}
+const screenTitles={dashboard:'Командный центр',manager:'Мои профили',actions:'Действия',events:'Центр событий',settings:'Настройки',maintenance:'Автоматизация',channels:'Мои каналы',scheduler:'Планировщик'};
+function showTab(next){
+  const changed=tab!==next;
+  tab=next;
+  for(const id of tabs)$(id).hidden=id!==tab||!authenticated;
+  const active=['maintenance','channels','scheduler'].includes(tab)?'actions':tab;
+  for(const b of $('navigation').querySelectorAll('button')){
+    const selected=b.dataset.tab===active;b.classList.toggle('selected',selected);
+    if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  }
+  $('screenname').textContent=screenTitles[tab]||'PabloFarm';
+  $('screenname').append(el('span','.'));
+  $('screenkicker').textContent=tab==='dashboard'?'PRIVATE WORKSPACE / 01':'CONTROL CENTER / '+String(tabs.indexOf(tab)+1).padStart(2,'0');
+  if(changed){window.scrollTo(0,0);const node=$(tab);node.classList.remove('enter');void node.offsetWidth;node.classList.add('enter');}
+}
 async function refresh(){
   const data=await api('dashboard');
   $('greeting').textContent='Привет, '+(data.owner.name||'владелец')+'. Доступ подтверждён.';
@@ -24,6 +38,9 @@ async function refresh(){
   $('botstate').classList.toggle('good',data.bot_connected);
   $('botname').textContent=data.bot_username?'@'+data.bot_username:'Нет соединения';
   $('ownerid').textContent='ID '+data.owner.id;$('accounts').textContent=data.accounts;
+  $('systemstate').textContent=data.bot_connected?'Система в сети':'Бот не в сети';
+  $('systemsignal').classList.toggle('online',data.bot_connected);
+  $('lastsync').textContent='Проверено '+new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
   authenticated=true;$('error').hidden=true;$('navigation').hidden=false;showTab(tab);
 }
 function profileBody(p){return {name:p.name,username:p.username,enabled:p.enabled,telegram_id:p.telegram_id||'',category:p.category||'',notes:p.notes||'',avatar_color:p.avatar_color||'violet'};}
@@ -105,11 +122,13 @@ $('jsource').onchange=resetJournalFilter;
 $('jstatus').onchange=resetJournalFilter;
 $('jmore').onclick=()=>{journalLimit+=30;renderJournal();};
 $('jrefresh').onclick=()=>run(loadEvents);
-async function run(fn){if(busy)return;busy=true;showError('');try{await fn()}catch(e){showError(e.message||'Ошибка запроса.')}finally{busy=false;}}
+async function run(fn){if(busy)return;busy=true;$('busyline').hidden=false;showError('');try{await fn()}catch(e){showError(e.message||'Ошибка запроса.')}finally{busy=false;$('busyline').hidden=true;}}
 $('addprofile').onclick=()=>{if(!busy)openForm(null)};
 $('cancelprofile').onclick=closeForm;
 $('profileform').onsubmit=e=>{e.preventDefault();run(async()=>{const body={name:$('profilename').value,username:$('profileusername').value,enabled:$('profileenabled').checked,telegram_id:$('profiletelegramid').value.trim(),category:$('profilecategory').value,notes:$('profilenotes').value,avatar_color:$('profilecolor').value};await api(editing===null?'profiles':'profiles/'+editing,editing===null?'POST':'PUT',body);closeForm();await loadProfiles();await refresh();})};
-for(const b of $('navigation').querySelectorAll('button'))b.onclick=()=>run(async()=>{closeForm();showTab(b.dataset.tab);if(tab==='manager')await loadProfiles();if(tab==='events')await loadEvents();if(tab==='actions')await diagnostics();if(tab==='dashboard')await refresh();});
+async function navigate(next){closeForm();showTab(next);if(next==='manager')await loadProfiles();if(next==='events')await loadEvents();if(next==='actions')await diagnostics();if(next==='dashboard')await refresh();if(next==='maintenance')await loadMaintenance();if(next==='channels')await loadChannels();if(next==='scheduler'){resetTask();await loadScheduler();}}
+for(const b of $('navigation').querySelectorAll('button'))b.onclick=()=>run(()=>navigate(b.dataset.tab));
+for(const b of document.querySelectorAll('[data-go]'))b.onclick=()=>run(()=>navigate(b.dataset.go));
 $('searchprofiles').oninput=renderProfiles;
 $('filtercategory').onchange=renderProfiles;
 $('filterstatus').onchange=renderProfiles;
