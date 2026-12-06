@@ -1,6 +1,7 @@
 from contextlib import contextmanager, closing
 from pathlib import Path
 import sqlite3
+import os
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -51,7 +52,13 @@ class Store:
     def __init__(self, path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Create new files with private permissions; keep existing data intact.
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
+        if os.name == 'posix':
+            os.chmod(self.path, 0o600)
         with self.db() as c:
+            c.execute('PRAGMA journal_mode=WAL')
             c.executescript("""
                 CREATE TABLE IF NOT EXISTS profiles (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +135,7 @@ class Store:
 
     def delete(self, profile_id):
         with self.db() as c:
+            c.execute('BEGIN IMMEDIATE')
             row = c.execute('SELECT * FROM profiles WHERE id=?', (profile_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, 'Профиль не найден')

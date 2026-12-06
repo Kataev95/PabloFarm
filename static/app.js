@@ -9,7 +9,10 @@ async function api(path,method='GET',body){
   if(body!==undefined)headers['Content-Type']='application/json';
   const r=await fetch('/api/'+path,{method,headers,cache:'no-store',body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===204)return;
-  const data=await r.json();
+  if(r.status===401||r.status===403){
+    if(r.status===401){authenticated=false;showTab(tab);$('navigation').hidden=true;$('status').classList.remove('ok');$('status').textContent='ВХОД ИСТЁК';$('error').textContent='Открой Mini App заново.';$('error').hidden=false;}
+  }
+  let data;try{data=await r.json();}catch(e){throw new Error('Сервер вернул некорректный ответ.');}
   if(!r.ok)throw new Error(typeof data.detail==='string'?data.detail:'Проверь данные и повтори.');
   return data;
 }

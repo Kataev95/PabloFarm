@@ -72,6 +72,7 @@ class Maintenance:
         async with self.lock:
             now = time.time() if now is None else now
             with self.store.db() as c:
+                c.execute('BEGIN IMMEDIATE')
                 cfg = dict(c.execute('SELECT * FROM maintenance_config WHERE id=1').fetchone())
                 if not cfg['enabled'] or now < cfg['next_run']:
                     return False

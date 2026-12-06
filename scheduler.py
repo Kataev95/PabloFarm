@@ -74,8 +74,10 @@ class Scheduler:
         me = await self.bot.call(client, 'getMe')
         member = await self.bot.call(client, 'getChatMember', {'chat_id':chat['id'], 'user_id':me['id']})
         owner = await self.bot.call(client, 'getChatMember', {'chat_id':chat['id'], 'user_id':self.owner_id})
-        if not member.get('can_post_messages') or (owner.get('status') != 'creator' and not owner.get('can_post_messages')):
+        if member.get('status') != 'administrator' or not member.get('can_post_messages') or (owner.get('status') != 'creator' and (owner.get('status') != 'administrator' or not owner.get('can_post_messages'))):
             raise HTTPException(403, 'У бота и владельца должны быть права публикации.')
+        if not self.registered(chat_id):
+            raise HTTPException(422, 'Канал удалён из каталога.')
         return chat['id']
 
     async def save(self, body, task_id=None):
@@ -93,6 +95,8 @@ class Scheduler:
             except Exception:
                 raise HTTPException(502, 'Не удалось проверить права канала.') from None
         async with self.lock:
+            if body.due_at <= time.time():
+                raise HTTPException(422, 'Выбери время в будущем.')
             with self.store.db() as c:
                 args = (body.kind, body.text, chat_id, body.due_at, body.repeat)
                 if task_id is None:
@@ -110,6 +114,7 @@ class Scheduler:
                 if not c.execute("UPDATE scheduled_tasks SET status='cancelled' WHERE id=? AND status='pending'", (task_id,)).rowcount:
                     raise HTTPException(409, 'Задача уже выполняется или завершена.')
                 c.execute("INSERT INTO scheduled_runs(task_id,at,status,detail) VALUES(?,?,'cancelled','Отменено владельцем')", (task_id,int(time.time())))
+                c.execute('DELETE FROM scheduled_runs WHERE id NOT IN (SELECT id FROM scheduled_runs ORDER BY id DESC LIMIT 500)')
             return self.state()
 
     async def tick(self, now=None):
@@ -146,7 +151,8 @@ class Scheduler:
                 c.execute('INSERT INTO scheduled_runs(task_id,at,status,detail) VALUES(?,?,?,?)', (task['id'],now,status,detail))
                 period = {'daily':86400,'weekly':604800}.get(task['repeat'])
                 if status == 'done' and period:
-                    next_due = task['due_at'] + (max(0,(now-task['due_at'])//period)+1)*period
+                    finished = max(now, int(time.time()))
+                    next_due = task['due_at'] + (max(0,(finished-task['due_at'])//period)+1)*period
                     c.execute("UPDATE scheduled_tasks SET status='pending',due_at=? WHERE id=?", (next_due,task['id']))
                 else:
                     c.execute('UPDATE scheduled_tasks SET status=? WHERE id=?', (status,task['id']))

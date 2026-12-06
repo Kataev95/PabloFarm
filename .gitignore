@@ -11,3 +11,7 @@ __pycache__/
 venv/
 
 data/
+
+backups/
+*.sqlite3-wal
+*.sqlite3-shm

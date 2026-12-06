@@ -11,8 +11,9 @@ from urllib.parse import urlparse
 import httpx
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Response, Depends
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Response, Depends, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from auth import verify_init_data
@@ -89,7 +90,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 9: новый интерфейс.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nPabloFarm v1.0.0: центр управления.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -101,8 +102,8 @@ class Bot:
                     if not self.connected:
                         me = await self.call(client, 'getMe')
                         self.username = me.get('username')
-                        self.connected = True
                     updates = await self.call(client, 'getUpdates', {'offset': offset, 'timeout': 25, 'allowed_updates': ['message', 'channel_post']})
+                    self.connected = True
                     for update in updates:
                         try:
                             await self.handle(client, update)
@@ -140,6 +141,22 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
                     await task
 
     app = FastAPI(title='PabloFarm', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    @app.middleware('http')
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        if request.url.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Pragma'] = 'no-cache'
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        # Do not echo submitted values (including accidentally entered secrets).
+        return JSONResponse(status_code=422, content={'detail': 'Некорректные данные запроса.'})
+
     app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 
     @app.get('/')
@@ -187,14 +204,14 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 9, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 10, 'version': '1.0.0', 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
-    async def diagnostics(response: Response, user=Depends(owner)):
+    def diagnostics(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         store = app.state.store
         with store.db() as c:
-            db_ok = c.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+            db_ok = all(r[0] == 'ok' for r in c.execute('PRAGMA quick_check'))
             row = c.execute('SELECT count(*) AS total, coalesce(sum(enabled),0) AS enabled FROM profiles').fetchone()
         bot = app.state.bot
         return {'database_ok': db_ok, 'server_ok': True, 'bot_connected': bot.connected,
