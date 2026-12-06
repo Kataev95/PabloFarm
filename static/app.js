@@ -2,7 +2,7 @@ const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
 let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
-const tabs=['dashboard','manager','actions','events','settings'];
+const tabs=['dashboard','manager','actions','events','settings','maintenance'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
   const headers={Authorization:'tma '+tg.initData};
@@ -15,7 +15,7 @@ async function api(path,method='GET',body){
 }
 function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
 function showError(message){$('actionerror').textContent=message;$('actionerror').hidden=!message;}
-function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===tab);}
+function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(tab==='maintenance'?'actions':tab));}
 async function refresh(){
   const data=await api('dashboard');
   $('greeting').textContent='Привет, '+(data.owner.name||'владелец')+'. Доступ подтверждён.';
@@ -105,5 +105,30 @@ $('testnotice').onclick=()=>run(async()=>{
 });
 $('openprofiles').onclick=()=>run(async()=>{showTab('manager');await loadProfiles();});
 $('openevents').onclick=()=>run(async()=>{showTab('events');await loadEvents();});
+function renderMaintenance(data){
+  const c=data.config;
+  $('autoenabled').checked=c.enabled;$('autointerval').value=c.interval_minutes;
+  $('autodb').checked=c.check_database;$('autobot').checked=c.check_bot;$('autonotify').checked=c.notify_errors;
+  $('autostatus').textContent=c.enabled?'Включено · Следующая проверка: '+new Date(data.next_run*1000).toLocaleString('ru-RU'):'Автоматизация выключена';
+  const list=$('autoruns');list.replaceChildren();
+  if(!data.history.length)list.append(el('p','Проверок пока нет.'));
+  const status={ok:'Успешно',error:'Ошибка',skipped:'Пропущено'};
+  const notice={sent:'Уведомление отправлено',failed:'Уведомление не доставлено',limited:'Уведомление ограничено по частоте',not_needed:'Без уведомления'};
+  for(const item of data.history){
+    const row=el('article','','profile');
+    row.append(el('strong',status[item.status]||item.status,item.status==='ok'?'good':''),
+      el('small',new Date(item.created_at).toLocaleString('ru-RU')),
+      el('p',item.detail),el('small',notice[item.notification]||item.notification));
+    list.append(row);
+  }
+}
+async function loadMaintenance(){renderMaintenance(await api('maintenance'));}
+$('openmaintenance').onclick=()=>run(async()=>{showTab('maintenance');await loadMaintenance();});
+$('autoback').onclick=()=>run(async()=>{showTab('actions');await diagnostics();});
+$('autorefresh').onclick=()=>run(loadMaintenance);
+$('maintenanceform').onsubmit=e=>{e.preventDefault();run(async()=>{
+  const body={enabled:$('autoenabled').checked,interval_minutes:Number($('autointerval').value),check_database:$('autodb').checked,check_bot:$('autobot').checked,notify_errors:$('autonotify').checked};
+  renderMaintenance(await api('maintenance','PUT',body));
+});};
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

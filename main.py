@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from auth import verify_init_data
 from profiles import Store, profile_router
+from maintenance import Maintenance, maintenance_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -80,7 +81,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 4: панель действий.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 5: автоматическая диагностика.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -116,12 +117,14 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
         app.state.notice_lock = asyncio.Lock()
         app.state.last_notice = None
         app.state.store = Store(Path(data_dir or os.environ.get('DATA_DIR', str(ROOT / 'data'))) / 'profiles.sqlite3')
-        task = asyncio.create_task(app.state.bot.poll()) if polling else None
+        app.state.maintenance = Maintenance(app.state.store, app.state.bot, app.state.settings.owner_id)
+        tasks = [asyncio.create_task(app.state.bot.poll()), asyncio.create_task(app.state.maintenance.loop())] if polling else []
         try:
             yield
         finally:
-            if task:
+            for task in tasks:
                 task.cancel()
+            for task in tasks:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
 
@@ -153,11 +156,16 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
 
     app.include_router(profile_router(owner, get_store))
 
+    def get_maintenance():
+        return app.state.maintenance
+
+    app.include_router(maintenance_router(owner, get_maintenance))
+
     @app.get('/api/dashboard')
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 4, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 5, 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
     async def diagnostics(response: Response, user=Depends(owner)):
