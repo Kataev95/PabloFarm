@@ -15,3 +15,6 @@ data/
 backups/
 *.sqlite3-wal
 *.sqlite3-shm
+
+private_accounts/
+*.enc

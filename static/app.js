@@ -2,7 +2,7 @@ const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
 let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
-const tabs=['dashboard','manager','actions','events','settings','maintenance','channels','scheduler'];
+const tabs=['dashboard','manager','actions','events','settings','maintenance','channels','scheduler','realaccounts'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
   const headers={Authorization:'tma '+tg.initData};
@@ -18,12 +18,12 @@ async function api(path,method='GET',body){
 }
 function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
 function showError(message){$('actionerror').textContent=message;$('actionerror').hidden=!message;}
-const screenTitles={dashboard:'Командный центр',manager:'Мои профили',actions:'Действия',events:'Центр событий',settings:'Настройки',maintenance:'Автоматизация',channels:'Мои каналы',scheduler:'Планировщик'};
+const screenTitles={dashboard:'Командный центр',manager:'Мои профили',actions:'Действия',events:'Центр событий',settings:'Настройки',maintenance:'Автоматизация',channels:'Мои каналы',scheduler:'Планировщик',realaccounts:'Личные аккаунты'};
 function showTab(next){
   const changed=tab!==next;
   tab=next;
   for(const id of tabs)$(id).hidden=id!==tab||!authenticated;
-  const active=['maintenance','channels','scheduler'].includes(tab)?'actions':tab;
+  const active=tab==='realaccounts'?'manager':['maintenance','channels','scheduler'].includes(tab)?'actions':tab;
   for(const b of $('navigation').querySelectorAll('button')){
     const selected=b.dataset.tab===active;b.classList.toggle('selected',selected);
     if(selected)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
@@ -272,6 +272,62 @@ $('scheduleform').onsubmit=e=>{e.preventDefault();run(async()=>{
   const body={kind:$('taskkind').value,chat_id:$('taskkind').value==='publication'?$('taskchannel').value:'',due_at:due,repeat:$('taskrepeat').value,text:$('tasktext').value};
   if(body.kind==='publication'&&!confirm('Запланировать публикацию в выбранном канале?'))return;
   renderScheduler(await api(taskEditing===null?'scheduler':'scheduler/'+taskEditing,taskEditing===null?'POST':'PUT',body));resetTask();
+});};
+let selectedAccount=null, selectedPeer=null;
+async function loadRealAccounts(){
+  const data=await api('real-accounts');
+  selectedAccount=null;selectedPeer=null;
+  $('realdialogpanel').hidden=true;$('realmessagepanel').hidden=true;
+  $('realchecks').replaceChildren();$('realtext').value='';
+  $('realstatus').textContent=data.configured?'Подключение нового аккаунта: python enroll_account.py в закрытой консоли.':'Модуль не настроен. Нужны TG_API_ID, TG_API_HASH и SESSION_KEY.';
+  $('realcheck').disabled=!data.configured||!data.accounts.length;
+  const list=$('realaccountlist');list.replaceChildren();
+  for(const a of data.accounts){
+    const row=el('article','','profile');
+    row.append(el('strong',a.name),el('small',a.username?'@'+a.username:'ID '+a.id));
+    const actions=el('div','','actions'),open=el('button','Диалоги','secondary'),revoke=el('button','Отозвать сессию','secondary danger');
+    open.onclick=()=>run(async()=>{
+      selectedAccount=a;selectedPeer=null;$('realmessagepanel').hidden=true;$('realdialogpanel').hidden=true;
+      const dialogs=await api('real-accounts/'+a.id+'/dialogs');
+      $('realchosen').textContent='Аккаунт: '+a.name;$('realdialogpanel').hidden=false;
+      const list=$('realdialogs');list.replaceChildren();
+      for(const d of dialogs){
+        const button=el('button',d.title+' · '+({channel:'Канал',group:'Группа',private:'Личка'}[d.kind]),'secondary');
+        button.onclick=()=>run(async()=>{selectedPeer=d;$('realtext').value='';await loadRealMessages();$('realmessagepanel').scrollIntoView({block:'start'});});
+        list.append(button);
+      }
+    });
+    revoke.onclick=()=>{if(confirm('Отозвать сессию '+a.name+' в Telegram?'))run(async()=>{await api('real-accounts/'+a.id,'DELETE');await loadRealAccounts();});};
+    actions.append(open,revoke);row.append(actions);list.append(row);
+  }
+  if(!data.accounts.length)list.append(el('p','Нет подключённых аккаунтов.'));
+}
+async function loadRealMessages(){
+  if(!selectedAccount||!selectedPeer)return;
+  $('realmessagepanel').hidden=true;
+  const history=await api('real-accounts/'+selectedAccount.id+'/dialogs/'+selectedPeer.id+'/messages');
+  $('realpeer').textContent=selectedAccount.name+' → '+selectedPeer.title;
+  const list=$('realmessages');list.replaceChildren();
+  for(const m of [...history].reverse()){
+    const row=el('article','','profile '+(m.out?'outgoing':''));
+    row.append(el('small',(m.out?'Исходящее':'Входящее')+' · '+(m.date?new Date(m.date).toLocaleString('ru-RU'):'')),el('p',m.text,'profile-note'));
+    list.append(row);
+  }
+  $('realmessagepanel').hidden=false;
+}
+$('realopen').onclick=()=>run(async()=>{showTab('realaccounts');await loadRealAccounts();});
+$('realrefresh').onclick=()=>run(loadRealAccounts);
+$('realhistory').onclick=()=>run(loadRealMessages);
+$('realcheck').onclick=()=>run(async()=>{
+  const results=await api('real-accounts/check','POST'),list=$('realchecks');list.replaceChildren();
+  for(const r of results)list.append(el('p','ID '+r.id+' · '+(r.status==='authorized'?'Авторизован':r.detail)));
+});
+$('realsend').onsubmit=e=>{e.preventDefault();run(async()=>{
+  if(!selectedAccount||!selectedPeer)return;
+  const message=$('realtext').value.trim();if(!message)return;
+  if(!confirm('Отправить от '+selectedAccount.name+' в «'+selectedPeer.title+'»?'))return;
+  await api('real-accounts/'+selectedAccount.id+'/dialogs/'+selectedPeer.id+'/messages','POST',{text:message});
+  $('realtext').value='';await loadRealMessages();
 });};
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

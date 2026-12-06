@@ -22,6 +22,7 @@ from maintenance import Maintenance, maintenance_router
 from channels import ChannelMonitor, channels_router
 from scheduler import Scheduler, scheduler_router
 from journal import journal_router
+from accounts import Accounts, accounts_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -90,7 +91,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nPabloFarm v1.0.0: центр управления.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nPabloFarm v1.1.0: центр управления.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -126,6 +127,7 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
         app.state.notice_lock = asyncio.Lock()
         app.state.last_notice = None
         app.state.store = Store(Path(data_dir or os.environ.get('DATA_DIR', str(ROOT / 'data'))) / 'profiles.sqlite3')
+        app.state.accounts = Accounts(app.state.store.path.parent)
         app.state.monitor = ChannelMonitor(app.state.store, app.state.bot, app.state.settings.owner_id)
         app.state.bot.monitor = app.state.monitor
         app.state.maintenance = Maintenance(app.state.store, app.state.bot, app.state.settings.owner_id)
@@ -200,11 +202,16 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
     app.include_router(scheduler_router(owner, get_scheduler))
     app.include_router(journal_router(owner, get_store))
 
+    def get_accounts():
+        return app.state.accounts
+
+    app.include_router(accounts_router(owner, get_accounts))
+
     @app.get('/api/dashboard')
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 10, 'version': '1.0.0', 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 10, 'version': '1.1.0', 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
     def diagnostics(response: Response, user=Depends(owner)):

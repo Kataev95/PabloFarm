@@ -31,3 +31,5 @@ label{display:block;margin:13px 0;color:#c5cde0;font-size:13px;font-weight:550}i
 footer{color:#8190a8;font-size:9px;letter-spacing:1px;margin:22px 0 0}[hidden]{display:none!important}.enter{animation:enter .2s ease-out}@keyframes enter{from{opacity:.65;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 @media(min-width:620px){main{padding-left:24px;padding-right:24px}.dashboard-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.quick-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.action-panel{display:grid;grid-template-columns:1fr 1fr;gap:10px}.action-panel>.eyebrow,.action-panel>p{grid-column:1/-1}.action-card{margin-top:0}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+#realdialogs button{text-align:left;overflow-wrap:anywhere}#realmessages .outgoing{border-color:#514982;background:#1a2137}#realmessages{max-height:65vh;overflow:auto}#realmessages .profile-note{font-size:14px}
