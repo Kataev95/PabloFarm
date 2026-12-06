@@ -1,0 +1,157 @@
+import asyncio
+import contextlib
+import logging
+import os
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from auth import verify_init_data
+
+ROOT = Path(__file__).resolve().parent
+log = logging.getLogger('pablofarm')
+# HTTP client logs may contain the bot token in the request URL.
+logging.getLogger('httpx').setLevel(logging.WARNING)
+logging.getLogger('httpcore').setLevel(logging.WARNING)
+
+
+@dataclass(frozen=True)
+class Settings:
+    token: str
+    owner_id: int
+    webapp_url: str
+
+    @classmethod
+    def from_env(cls):
+        load_dotenv(ROOT / '.env')
+        token = os.environ.get('BOT_TOKEN', '').strip()
+        if ':' not in token or token.startswith('123456:'):
+            raise RuntimeError('Set BOT_TOKEN in .env')
+        owner = int(os.environ.get('OWNER_ID', '0'))
+        if owner <= 0:
+            raise RuntimeError('Set OWNER_ID in .env')
+        url = os.environ.get('WEBAPP_URL', '').strip()
+        parsed = urlparse(url)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+            raise RuntimeError('Set a public HTTPS WEBAPP_URL in .env')
+        return cls(token, owner, url)
+
+
+class TelegramError(Exception):
+    pass
+
+
+class Bot:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.connected = False
+        self.username = None
+
+    async def call(self, client, method, data=None):
+        r = await client.post(f'https://api.telegram.org/bot{self.settings.token}/{method}', json=data or {})
+        body = r.json()
+        if not r.is_success or not body.get('ok'):
+            raise TelegramError(f'{method}: HTTP {r.status_code}')
+        return body['result']
+
+    async def handle(self, client, update):
+        msg = update.get('message', {})
+        chat = msg.get('chat', {})
+        if chat.get('type') != 'private':
+            return
+        uid = msg.get('from', {}).get('id')
+        cmd = msg.get('text', '').split(maxsplit=1)
+        cmd = cmd[0].split('@')[0] if cmd else ''
+        if cmd == '/id':
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': f'Твой Telegram ID: {uid}'})
+            return
+        if uid != self.settings.owner_id:
+            if cmd == '/start':
+                await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
+            return
+        if cmd == '/start':
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 1: панель и безопасный вход.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+        elif cmd == '/status':
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Подключение пользовательских аккаунтов пока не реализовано.'})
+
+    async def poll(self):
+        offset = 0
+        async with httpx.AsyncClient(timeout=40.0) as client:
+            while True:
+                try:
+                    if not self.connected:
+                        me = await self.call(client, 'getMe')
+                        self.username = me.get('username')
+                        self.connected = True
+                    updates = await self.call(client, 'getUpdates', {'offset': offset, 'timeout': 25, 'allowed_updates': ['message']})
+                    for update in updates:
+                        try:
+                            await self.handle(client, update)
+                        except Exception as exc:
+                            log.warning('Update handling failed (%s)', type(exc).__name__)
+                        offset = update['update_id'] + 1
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self.connected = False
+                    log.warning('Telegram polling failed (%s); retrying', type(exc).__name__)
+                    await asyncio.sleep(5)
+
+
+def create_app(settings: Settings | None = None, *, polling=True):
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.settings = settings or Settings.from_env()
+        app.state.bot = Bot(app.state.settings)
+        task = asyncio.create_task(app.state.bot.poll()) if polling else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(title='PabloFarm', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
+
+    @app.get('/')
+    async def index():
+        return FileResponse(ROOT / 'static' / 'index.html', headers={'Cache-Control': 'no-store'})
+
+    @app.get('/health')
+    async def health():
+        return {'status': 'ok'}
+
+    @app.get('/api/dashboard')
+    async def dashboard(response: Response, authorization: str = Header(default='')):
+        response.headers['Cache-Control'] = 'no-store'
+        cfg = app.state.settings
+        if not authorization.startswith('tma '):
+            raise HTTPException(401, 'Открой Mini App через Telegram.')
+        try:
+            user = verify_init_data(authorization[4:], cfg.token, cfg.owner_id)
+        except PermissionError:
+            raise HTTPException(403, 'Доступ только владельцу.') from None
+        except (ValueError, TypeError, UnicodeError, OverflowError):
+            raise HTTPException(401, 'Авторизация недействительна. Открой Mini App заново.') from None
+        bot = app.state.bot
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 1, 'accounts': 0}
+
+    return app
+
+
+app = create_app()
+
+if __name__ == '__main__':
+    load_dotenv(ROOT / '.env')
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run(app, host='0.0.0.0', port=int(os.environ.get('PORT', '3000')), access_log=False)
