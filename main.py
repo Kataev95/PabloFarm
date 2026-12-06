@@ -20,6 +20,7 @@ from profiles import Store, profile_router
 from maintenance import Maintenance, maintenance_router
 from channels import ChannelMonitor, channels_router
 from scheduler import Scheduler, scheduler_router
+from journal import journal_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -88,7 +89,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 7: планировщик задач.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 8: расширенный журнал.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -180,12 +181,13 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
         return app.state.scheduler
 
     app.include_router(scheduler_router(owner, get_scheduler))
+    app.include_router(journal_router(owner, get_store))
 
     @app.get('/api/dashboard')
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 7, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 8, 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
     async def diagnostics(response: Response, user=Depends(owner)):

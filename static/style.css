@@ -11,3 +11,5 @@ nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:clamp(9px
 #channellist{margin-top:16px}#channelposts .profile small{line-height:1.5}#channels .actions button{font-size:11px}
 
 #scheduler input[type=datetime-local]{color-scheme:dark;min-width:0}#tasklist .profile-note{max-height:160px;overflow:auto}#taskruns .profile p{font-size:12px;margin:6px 0}
+
+.journal-summary #jerrors{color:#ffb1b1}.journal-head{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}.journal-row>strong{display:block;font-size:14px}.j-success{color:#73e8b3;border-color:#32634f}.j-error{color:#ffb1b1;border-color:#784c67}.j-unknown{color:#e7bb67;border-color:#695634}.j-cancelled{color:#a19bb6}#jcounts,#jmatched{font-size:11px}

@@ -73,12 +73,38 @@ function openForm(p){
   $('profileform').scrollIntoView({block:'start',behavior:'smooth'});$('profilename').focus();
 }
 function closeForm(){editing=null;$('profileform').hidden=true;}
-async function loadEvents(){
-  const events=await api('events'),list=$('eventlist');list.replaceChildren();
-  if(!events.length)list.append(el('p','Событий пока нет.'));
-  const labels={created:'Добавлен',updated:'Изменён',deleted:'Удалён'};
-  for(const e of events){const node=el('article','','profile');node.append(el('strong',(labels[e.action]||e.action)+' · '+e.profile_name),el('small',e.created_at+' UTC'));list.append(node);}
+let journalItems=[], journalLimit=30;
+const journalSources={profiles:'Профили',maintenance:'Диагностика',channels:'Каналы',scheduler:'Планировщик'};
+const journalStatuses={success:'Успешно',error:'Ошибка',unknown:'Не подтверждено',cancelled:'Отменено',info:'Информация'};
+function renderJournal(){
+  const q=$('jsearch').value.trim().toLowerCase(), source=$('jsource').value,status=$('jstatus').value;
+  const filtered=journalItems.filter(i=>(!source||i.source===source)&&(!status||i.status===status)&&(!q||[i.title,i.detail,journalSources[i.source],journalStatuses[i.status]].some(v=>String(v||'').toLowerCase().includes(q))));
+  const list=$('eventlist');list.replaceChildren();
+  $('jmatched').textContent='Показано '+Math.min(journalLimit,filtered.length)+' из '+filtered.length;
+  if(!filtered.length)list.append(el('p','Событий по запросу нет.'));
+  for(const item of filtered.slice(0,journalLimit)){
+    const row=el('article','','profile journal-row');
+    const head=el('div','','journal-head');
+    head.append(el('span',journalSources[item.source]||item.source,'tag category'),
+      el('span',journalStatuses[item.status]||item.status,'tag j-'+item.status));
+    row.append(head,el('strong',item.title),el('small',new Date(item.at).toLocaleString('ru-RU')),el('p',item.detail,'profile-note'));
+    list.append(row);
+  }
+  $('jmore').hidden=filtered.length<=journalLimit;
 }
+async function loadEvents(){
+  const data=await api('journal');
+  journalItems=data.events;journalLimit=30;
+  $('jtotal').textContent=data.stats.total;$('jsuccess').textContent=data.stats.success;$('jerrors').textContent=data.stats.error;
+  $('jcounts').textContent='Профили: '+data.counts.profiles+' · Каналы: '+data.counts.channels+' · Ожидающие задачи: '+data.counts.pending_tasks+' · Не подтверждено: '+data.stats.unknown;
+  renderJournal();
+}
+function resetJournalFilter(){journalLimit=30;renderJournal();}
+$('jsearch').oninput=resetJournalFilter;
+$('jsource').onchange=resetJournalFilter;
+$('jstatus').onchange=resetJournalFilter;
+$('jmore').onclick=()=>{journalLimit+=30;renderJournal();};
+$('jrefresh').onclick=()=>run(loadEvents);
 async function run(fn){if(busy)return;busy=true;showError('');try{await fn()}catch(e){showError(e.message||'Ошибка запроса.')}finally{busy=false;}}
 $('addprofile').onclick=()=>{if(!busy)openForm(null)};
 $('cancelprofile').onclick=closeForm;
