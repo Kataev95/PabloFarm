@@ -2,7 +2,7 @@ const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
 let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
-const tabs=['dashboard','manager','actions','events','settings','maintenance'];
+const tabs=['dashboard','manager','actions','events','settings','maintenance','channels'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
   const headers={Authorization:'tma '+tg.initData};
@@ -15,7 +15,7 @@ async function api(path,method='GET',body){
 }
 function el(tag,text,cls){const node=document.createElement(tag);node.textContent=text;if(cls)node.className=cls;return node;}
 function showError(message){$('actionerror').textContent=message;$('actionerror').hidden=!message;}
-function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(tab==='maintenance'?'actions':tab));}
+function showTab(next){tab=next;for(const id of tabs)$(id).hidden=id!==tab||!authenticated;for(const b of $('navigation').querySelectorAll('button'))b.classList.toggle('selected',b.dataset.tab===(['maintenance','channels'].includes(tab)?'actions':tab));}
 async function refresh(){
   const data=await api('dashboard');
   $('greeting').textContent='Привет, '+(data.owner.name||'владелец')+'. Доступ подтверждён.';
@@ -130,5 +130,35 @@ $('maintenanceform').onsubmit=e=>{e.preventDefault();run(async()=>{
   const body={enabled:$('autoenabled').checked,interval_minutes:Number($('autointerval').value),check_database:$('autodb').checked,check_bot:$('autobot').checked,notify_errors:$('autonotify').checked};
   renderMaintenance(await api('maintenance','PUT',body));
 });};
+function renderChannels(data){
+  const list=$('channellist');list.replaceChildren();
+  if(!data.channels.length)list.append(el('p','Каналы пока не подключены.'));
+  for(const c of data.channels){
+    const row=el('article','','profile');
+    row.append(el('h3',c.title),el('small',(c.username?'@'+c.username+' · ':'')+c.chat_id),
+      el('small',(c.enabled?'Мониторинг включён':'Мониторинг выключен')+' · '+(c.notify?'Уведомления включены':'Без уведомлений')));
+    const actions=el('div','','actions');
+    const toggle=el('button',c.enabled?'Пауза':'Включить','secondary');
+    const notify=el('button',c.notify?'Без звука':'Уведомлять','secondary');
+    const remove=el('button','Удалить','secondary danger');
+    toggle.onclick=()=>run(async()=>renderChannels(await api('channels/'+encodeURIComponent(c.chat_id),'PUT',{enabled:!c.enabled,notify:c.notify})));
+    notify.onclick=()=>run(async()=>renderChannels(await api('channels/'+encodeURIComponent(c.chat_id),'PUT',{enabled:c.enabled,notify:!c.notify})));
+    remove.onclick=()=>{if(!busy&&confirm('Удалить канал и его историю?'))run(async()=>renderChannels(await api('channels/'+encodeURIComponent(c.chat_id),'DELETE')));};
+    actions.append(toggle,notify,remove);row.append(actions);list.append(row);
+  }
+  const posts=$('channelposts');posts.replaceChildren();
+  if(!data.posts.length)posts.append(el('p','Новых публикаций пока нет.'));
+  const labels={sent:'Уведомление отправлено',failed:'Ошибка доставки',disabled:'Уведомления выключены',pending:'Отправка не подтверждена'};
+  for(const p of data.posts){
+    const row=el('article','','profile');
+    row.append(el('strong',p.title),el('small','Публикация №'+p.message_id+' · '+new Date(p.created_at).toLocaleString('ru-RU')),el('small',labels[p.notification]||p.notification));
+    posts.append(row);
+  }
+}
+async function loadChannels(){renderChannels(await api('channels'));}
+$('openchannels').onclick=()=>run(async()=>{showTab('channels');await loadChannels();});
+$('channelback').onclick=()=>run(async()=>{showTab('actions');await diagnostics();});
+$('channelrefresh').onclick=()=>run(loadChannels);
+$('channelform').onsubmit=e=>{e.preventDefault();run(async()=>{renderChannels(await api('channels','POST',{reference:$('channelreference').value}));$('channelreference').value='';});};
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from auth import verify_init_data
 from profiles import Store, profile_router
 from maintenance import Maintenance, maintenance_router
+from channels import ChannelMonitor, channels_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -57,6 +58,7 @@ class Bot:
         self.settings = settings
         self.connected = False
         self.username = None
+        self.monitor = None
 
     async def call(self, client, method, data=None):
         r = await client.post(f'https://api.telegram.org/bot{self.settings.token}/{method}', json=data or {})
@@ -66,6 +68,10 @@ class Bot:
         return body['result']
 
     async def handle(self, client, update):
+        if 'channel_post' in update:
+            if self.monitor is not None:
+                await self.monitor.on_post(client, update['channel_post'])
+            return
         msg = update.get('message', {})
         chat = msg.get('chat', {})
         if chat.get('type') != 'private':
@@ -81,7 +87,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 5: автоматическая диагностика.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 6: мониторинг каналов.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -94,7 +100,7 @@ class Bot:
                         me = await self.call(client, 'getMe')
                         self.username = me.get('username')
                         self.connected = True
-                    updates = await self.call(client, 'getUpdates', {'offset': offset, 'timeout': 25, 'allowed_updates': ['message']})
+                    updates = await self.call(client, 'getUpdates', {'offset': offset, 'timeout': 25, 'allowed_updates': ['message', 'channel_post']})
                     for update in updates:
                         try:
                             await self.handle(client, update)
@@ -117,6 +123,8 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
         app.state.notice_lock = asyncio.Lock()
         app.state.last_notice = None
         app.state.store = Store(Path(data_dir or os.environ.get('DATA_DIR', str(ROOT / 'data'))) / 'profiles.sqlite3')
+        app.state.monitor = ChannelMonitor(app.state.store, app.state.bot, app.state.settings.owner_id)
+        app.state.bot.monitor = app.state.monitor
         app.state.maintenance = Maintenance(app.state.store, app.state.bot, app.state.settings.owner_id)
         tasks = [asyncio.create_task(app.state.bot.poll()), asyncio.create_task(app.state.maintenance.loop())] if polling else []
         try:
@@ -161,11 +169,16 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
 
     app.include_router(maintenance_router(owner, get_maintenance))
 
+    def get_monitor():
+        return app.state.monitor
+
+    app.include_router(channels_router(owner, get_monitor))
+
     @app.get('/api/dashboard')
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 5, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 6, 'accounts': app.state.store.count()}
 
     @app.get('/api/actions/diagnostics')
     async def diagnostics(response: Response, user=Depends(owner)):

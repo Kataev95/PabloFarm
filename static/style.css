@@ -7,3 +7,5 @@ nav{position:sticky;bottom:0;display:grid;grid-template-columns:repeat(4,minmax(
 nav{grid-template-columns:repeat(5,minmax(0,1fr))}nav button{font-size:clamp(9px,2.7vw,12px);padding:12px 1px}.action-card{border:1px solid #302940;border-radius:14px;padding:14px;margin-top:12px}.action-card small{letter-spacing:0;margin-top:6px;line-height:1.45}.action-card button{margin-top:10px}.diag-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;border-bottom:1px solid #302940;padding:9px 0}.diag-row span{color:var(--muted)}.diag-row strong{text-align:right}#diagnosticresult{margin-top:9px}
 
 #maintenanceform .check{padding:10px 0;border-bottom:1px solid #302940;line-height:1.4}#autostatus{font-size:12px}#autoruns .profile p{margin:8px 0;font-size:12px}
+
+#channellist{margin-top:16px}#channelposts .profile small{line-height:1.5}#channels .actions button{font-size:11px}
