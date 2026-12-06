@@ -33,8 +33,8 @@ def test_signature():
         verify_init_data(signed(99),TOKEN,OWNER)
 
 
-def test_dashboard():
-    app = create_app(Settings(TOKEN,OWNER,'https://example.com/'),polling=False)
+def test_dashboard(tmp_path):
+    app = create_app(Settings(TOKEN,OWNER,'https://example.com/'),polling=False, data_dir=tmp_path)
     with TestClient(app) as c:
         assert c.get('/health').json() == {'status':'ok'}
         assert c.get('/').status_code == 200

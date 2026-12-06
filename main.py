@@ -10,11 +10,12 @@ from urllib.parse import urlparse
 import httpx
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi import FastAPI, Header, HTTPException, Response, Depends
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from auth import verify_init_data
+from profiles import Store, profile_router
 
 ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('pablofarm')
@@ -78,9 +79,9 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 1: панель и безопасный вход.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 2: каталог профилей и журнал.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Подключение пользовательских аккаунтов пока не реализовано.'})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
     async def poll(self):
         offset = 0
@@ -106,11 +107,12 @@ class Bot:
                     await asyncio.sleep(5)
 
 
-def create_app(settings: Settings | None = None, *, polling=True):
+def create_app(settings: Settings | None = None, *, polling=True, data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         app.state.settings = settings or Settings.from_env()
         app.state.bot = Bot(app.state.settings)
+        app.state.store = Store(Path(data_dir or os.environ.get('DATA_DIR', str(ROOT / 'data'))) / 'profiles.sqlite3')
         task = asyncio.create_task(app.state.bot.poll()) if polling else None
         try:
             yield
@@ -131,9 +133,7 @@ def create_app(settings: Settings | None = None, *, polling=True):
     async def health():
         return {'status': 'ok'}
 
-    @app.get('/api/dashboard')
-    async def dashboard(response: Response, authorization: str = Header(default='')):
-        response.headers['Cache-Control'] = 'no-store'
+    def owner(authorization: str = Header(default='')):
         cfg = app.state.settings
         if not authorization.startswith('tma '):
             raise HTTPException(401, 'Открой Mini App через Telegram.')
@@ -143,8 +143,18 @@ def create_app(settings: Settings | None = None, *, polling=True):
             raise HTTPException(403, 'Доступ только владельцу.') from None
         except (ValueError, TypeError, UnicodeError, OverflowError):
             raise HTTPException(401, 'Авторизация недействительна. Открой Mini App заново.') from None
+        return user
+
+    def get_store():
+        return app.state.store
+
+    app.include_router(profile_router(owner, get_store))
+
+    @app.get('/api/dashboard')
+    async def dashboard(response: Response, user=Depends(owner)):
+        response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 1, 'accounts': 0}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 2, 'accounts': app.state.store.count()}
 
     return app
 
