@@ -1,7 +1,7 @@
 const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
-let tab='dashboard', editing=null, busy=false, authenticated=false;
+let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
 const tabs=['dashboard','manager','events','settings'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
@@ -26,21 +26,52 @@ async function refresh(){
   $('ownerid').textContent='ID '+data.owner.id;$('accounts').textContent=data.accounts;
   authenticated=true;$('error').hidden=true;$('navigation').hidden=false;showTab(tab);
 }
+function profileBody(p){return {name:p.name,username:p.username,enabled:p.enabled,telegram_id:p.telegram_id||'',category:p.category||'',notes:p.notes||'',avatar_color:p.avatar_color||'violet'};}
 async function loadProfiles(){
-  const profiles=await api('profiles'), list=$('profilelist');list.replaceChildren();
-  if(!profiles.length)list.append(el('p','Пока нет сохранённых профилей.'));
-  for(const p of profiles){
+  profiles=await api('profiles');
+  $('totalprofiles').textContent=profiles.length;
+  $('enabledprofiles').textContent=profiles.filter(p=>p.enabled).length;
+  const filter=$('filtercategory'),previous=filter.value;
+  filter.replaceChildren(new Option('Все категории',''));
+  for(const category of [...new Set(profiles.map(p=>p.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ru')))filter.add(new Option(category,category));
+  if([...filter.options].some(o=>o.value===previous))filter.value=previous;
+  renderProfiles();
+}
+function renderProfiles(){
+  const q=$('searchprofiles').value.trim().replace(/^@/,'').toLowerCase(),cat=$('filtercategory').value,status=$('filterstatus').value;
+  const list=$('profilelist');list.replaceChildren();
+  const shown=profiles.filter(p=>(!q||[p.name,p.username,p.telegram_id,p.category,p.notes].some(v=>String(v||'').toLowerCase().includes(q)))&&(!cat||p.category===cat)&&(!status||(status==='enabled')===p.enabled));
+  if(!shown.length)list.append(el('p',profiles.length?'По запросу ничего не найдено.':'Пока нет сохранённых профилей.'));
+  for(const p of shown){
     const card=el('article','','profile');
-    card.append(el('h3',p.name),el('small',(p.username?'@'+p.username+' · ':'')+(p.enabled?'Включён':'Отключён')+' · Не подключён к Telegram'));
+    const head=el('div','','profile-head');
+    const initial=Array.from(p.name.trim())[0]?.toUpperCase()||'?';
+    const avatar=el('div',initial,'avatar '+(['violet','blue','green','amber','rose'].includes(p.avatar_color)?p.avatar_color:'violet'));
+    const info=el('div','','profile-info');
+    info.append(el('h3',p.name),el('small',p.username?'@'+p.username:'Username не указан'));
+    if(p.telegram_id)info.append(el('small','ID '+p.telegram_id));
+    head.append(avatar,info);card.append(head);
+    const tags=el('div','','profile-tags');
+    tags.append(el('span',p.enabled?'Включён':'Отключён',p.enabled?'tag enabled':'tag'),el('span','Нет сессии','tag'));
+    if(p.category)tags.append(el('span',p.category,'tag category'));
+    card.append(tags);
+    if(p.notes)card.append(el('p',p.notes,'profile-note'));
     const actions=el('div','','actions');
     const edit=el('button','Изменить','secondary'),toggle=el('button',p.enabled?'Отключить':'Включить','secondary'),del=el('button','Удалить','secondary danger');
     edit.onclick=()=>{if(!busy)openForm(p)};
-    toggle.onclick=()=>run(async()=>{await api('profiles/'+p.id,'PUT',{name:p.name,username:p.username,enabled:!p.enabled});closeForm();await loadProfiles();await refresh()});
+    toggle.onclick=()=>run(async()=>{await api('profiles/'+p.id,'PUT',{...profileBody(p),enabled:!p.enabled});closeForm();await loadProfiles();await refresh()});
     del.onclick=()=>{if(!busy&&confirm('Удалить профиль «'+p.name+'»?'))run(async()=>{await api('profiles/'+p.id,'DELETE');closeForm();await loadProfiles();await refresh()})};
     actions.append(edit,toggle,del);card.append(actions);list.append(card);
   }
 }
-function openForm(p){editing=p?.id??null;$('formtitle').textContent=p?'РЕДАКТИРОВАНИЕ':'НОВЫЙ ПРОФИЛЬ';$('profilename').value=p?.name??'';$('profileusername').value=p?.username??'';$('profileenabled').checked=p?.enabled??true;$('profileform').hidden=false;$('profilename').focus();}
+function openForm(p){
+  editing=p?.id??null;$('formtitle').textContent=p?'РЕДАКТИРОВАНИЕ':'НОВЫЙ ПРОФИЛЬ';
+  $('profilename').value=p?.name??'';$('profileusername').value=p?.username??'';
+  $('profiletelegramid').value=p?.telegram_id??'';$('profilecategory').value=p?.category??'';
+  $('profilenotes').value=p?.notes??'';$('profilecolor').value=p?.avatar_color??'violet';
+  $('profileenabled').checked=p?.enabled??true;$('profileform').hidden=false;
+  $('profileform').scrollIntoView({block:'start',behavior:'smooth'});$('profilename').focus();
+}
 function closeForm(){editing=null;$('profileform').hidden=true;}
 async function loadEvents(){
   const events=await api('events'),list=$('eventlist');list.replaceChildren();
@@ -51,7 +82,10 @@ async function loadEvents(){
 async function run(fn){if(busy)return;busy=true;showError('');try{await fn()}catch(e){showError(e.message||'Ошибка запроса.')}finally{busy=false;}}
 $('addprofile').onclick=()=>{if(!busy)openForm(null)};
 $('cancelprofile').onclick=closeForm;
-$('profileform').onsubmit=e=>{e.preventDefault();run(async()=>{const body={name:$('profilename').value,username:$('profileusername').value,enabled:$('profileenabled').checked};await api(editing===null?'profiles':'profiles/'+editing,editing===null?'POST':'PUT',body);closeForm();await loadProfiles();await refresh();})};
+$('profileform').onsubmit=e=>{e.preventDefault();run(async()=>{const body={name:$('profilename').value,username:$('profileusername').value,enabled:$('profileenabled').checked,telegram_id:$('profiletelegramid').value.trim(),category:$('profilecategory').value,notes:$('profilenotes').value,avatar_color:$('profilecolor').value};await api(editing===null?'profiles':'profiles/'+editing,editing===null?'POST':'PUT',body);closeForm();await loadProfiles();await refresh();})};
 for(const b of $('navigation').querySelectorAll('button'))b.onclick=()=>run(async()=>{closeForm();showTab(b.dataset.tab);if(tab==='manager')await loadProfiles();if(tab==='events')await loadEvents();if(tab==='dashboard')await refresh();});
+$('searchprofiles').oninput=renderProfiles;
+$('filtercategory').onchange=renderProfiles;
+$('filterstatus').onchange=renderProfiles;
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

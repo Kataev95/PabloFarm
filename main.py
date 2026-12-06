@@ -79,7 +79,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 2: каталог профилей и журнал.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 3: расширенный каталог профилей.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -154,7 +154,7 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 2, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 3, 'accounts': app.state.store.count()}
 
     return app
 
