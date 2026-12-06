@@ -2,7 +2,7 @@ const tg=window.Telegram?.WebApp;
 const $=id=>document.getElementById(id);
 if(tg){tg.ready();tg.expand();}
 let tab='dashboard', editing=null, busy=false, authenticated=false, profiles=[];
-const tabs=['dashboard','manager','events','settings'];
+const tabs=['dashboard','manager','actions','events','settings'];
 async function api(path,method='GET',body){
   if(!tg?.initData)throw new Error('Открой Mini App через Telegram.');
   const headers={Authorization:'tma '+tg.initData};
@@ -83,9 +83,27 @@ async function run(fn){if(busy)return;busy=true;showError('');try{await fn()}cat
 $('addprofile').onclick=()=>{if(!busy)openForm(null)};
 $('cancelprofile').onclick=closeForm;
 $('profileform').onsubmit=e=>{e.preventDefault();run(async()=>{const body={name:$('profilename').value,username:$('profileusername').value,enabled:$('profileenabled').checked,telegram_id:$('profiletelegramid').value.trim(),category:$('profilecategory').value,notes:$('profilenotes').value,avatar_color:$('profilecolor').value};await api(editing===null?'profiles':'profiles/'+editing,editing===null?'POST':'PUT',body);closeForm();await loadProfiles();await refresh();})};
-for(const b of $('navigation').querySelectorAll('button'))b.onclick=()=>run(async()=>{closeForm();showTab(b.dataset.tab);if(tab==='manager')await loadProfiles();if(tab==='events')await loadEvents();if(tab==='dashboard')await refresh();});
+for(const b of $('navigation').querySelectorAll('button'))b.onclick=()=>run(async()=>{closeForm();showTab(b.dataset.tab);if(tab==='manager')await loadProfiles();if(tab==='events')await loadEvents();if(tab==='actions')await diagnostics();if(tab==='dashboard')await refresh();});
 $('searchprofiles').oninput=renderProfiles;
 $('filtercategory').onchange=renderProfiles;
 $('filterstatus').onchange=renderProfiles;
+async function diagnostics(){
+  const target=$('diagnosticresult');target.hidden=false;target.replaceChildren(el('p','Проверяем...'));
+  try{
+    const d=await api('actions/diagnostics');
+    target.replaceChildren();
+    for(const [label,value] of [['Сервер',d.server_ok?'Online':'Offline'],['SQLite',d.database_ok?'OK':'Ошибка'],['Управляющий бот',d.bot_connected?'Online':'Offline'],['Всего профилей',d.profiles],['Включено в каталоге',d.enabled],['Отключено',d.disabled],['Подключённые сессии',d.connected]]){
+      const row=el('div','','diag-row');row.append(el('span',label),el('strong',String(value)));target.append(row);
+    }
+  }catch(e){target.replaceChildren(el('p','Проверка не выполнена: '+e.message));throw e;}
+}
+$('diagnose').onclick=()=>run(diagnostics);
+$('testnotice').onclick=()=>run(async()=>{
+  const result=$('noticeresult');result.hidden=false;result.textContent='Отправляем...';
+  try{await api('actions/test-notification','POST');result.textContent='Уведомление отправлено в твой личный чат.';}
+  catch(e){result.textContent='Не отправлено: '+e.message;throw e;}
+});
+$('openprofiles').onclick=()=>run(async()=>{showTab('manager');await loadProfiles();});
+$('openevents').onclick=()=>run(async()=>{showTab('events');await loadEvents();});
 $('refresh').onclick=()=>run(refresh);
 refresh().catch(e=>{$('error').textContent=e.message;$('error').hidden=false;$('status').textContent='НЕТ ДОСТУПА';$('greeting').textContent='Панель доступна только владельцу.';});

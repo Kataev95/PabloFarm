@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,7 +80,7 @@ class Bot:
                 await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Доступ закрыт.'})
             return
         if cmd == '/start':
-            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 3: расширенный каталог профилей.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
+            await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'PabloFarm • Личный центр управления\nЭтап 4: панель действий.', 'reply_markup': {'inline_keyboard': [[{'text': '⚡ Открыть панель', 'web_app': {'url': self.settings.webapp_url}}]]}})
         elif cmd == '/status':
             await self.call(client, 'sendMessage', {'chat_id': chat['id'], 'text': 'Сервер работает. Каталог профилей доступен в Mini App.'})
 
@@ -112,6 +113,8 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
     async def lifespan(app):
         app.state.settings = settings or Settings.from_env()
         app.state.bot = Bot(app.state.settings)
+        app.state.notice_lock = asyncio.Lock()
+        app.state.last_notice = None
         app.state.store = Store(Path(data_dir or os.environ.get('DATA_DIR', str(ROOT / 'data'))) / 'profiles.sqlite3')
         task = asyncio.create_task(app.state.bot.poll()) if polling else None
         try:
@@ -154,7 +157,38 @@ def create_app(settings: Settings | None = None, *, polling=True, data_dir=None)
     async def dashboard(response: Response, user=Depends(owner)):
         response.headers['Cache-Control'] = 'no-store'
         bot = app.state.bot
-        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 3, 'accounts': app.state.store.count()}
+        return {'owner': {'id': user['id'], 'name': user.get('first_name', ''), 'username': user.get('username', '')}, 'server': 'online', 'bot_connected': bot.connected, 'bot_username': bot.username, 'stage': 4, 'accounts': app.state.store.count()}
+
+    @app.get('/api/actions/diagnostics')
+    async def diagnostics(response: Response, user=Depends(owner)):
+        response.headers['Cache-Control'] = 'no-store'
+        store = app.state.store
+        with store.db() as c:
+            db_ok = c.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
+            row = c.execute('SELECT count(*) AS total, coalesce(sum(enabled),0) AS enabled FROM profiles').fetchone()
+        bot = app.state.bot
+        return {'database_ok': db_ok, 'server_ok': True, 'bot_connected': bot.connected,
+                'profiles': row['total'], 'enabled': row['enabled'],
+                'disabled': row['total'] - row['enabled'], 'connected': 0}
+
+    @app.post('/api/actions/test-notification')
+    async def test_notification(response: Response, user=Depends(owner)):
+        response.headers['Cache-Control'] = 'no-store'
+        async with app.state.notice_lock:
+            now = time.monotonic()
+            last = app.state.last_notice
+            if last is not None and now - last < 60:
+                raise HTTPException(429, 'Повтори через минуту.')
+            app.state.last_notice = now
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as client:
+                    await app.state.bot.call(client, 'sendMessage', {
+                        'chat_id': app.state.settings.owner_id,
+                        'text': 'PabloFarm: тестовое уведомление. Панель действий работает.'
+                    })
+            except Exception:
+                raise HTTPException(502, 'Telegram не принял уведомление. Проверь доступность бота.') from None
+        return {'sent': True}
 
     return app
 
